@@ -1,0 +1,121 @@
+"""LLM 抽象层。
+
+- StubLLM: 不联网、确定性输出，用来跑通链路和 CI（真实项目里"可离线评测"非常重要）
+- OpenAICompatLLM: 兼容 OpenAI 协议的所有服务（DeepSeek / Qwen / vLLM / Ollama openai 端点）
+
+统一成 `chat(messages) -> LLMResponse`，业务层完全不需要知道后面是谁。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from ..config import Settings, settings as default_settings
+
+
+@dataclass
+class LLMResponse:
+    text: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    model: str = ""
+
+
+class LLM(Protocol := object):  # type: ignore[misc]
+    """仅用于类型注解，运行时不做检查。"""
+
+    def chat(self, messages: list[dict[str, str]]) -> LLMResponse: ...
+
+
+class StubLLM:
+    """从上下文中抽取性回答：取与问题重合度最高的句子并附引用编号。
+
+    它不是"假装智能"，而是**一个可控的基线**：任何真实 LLM 的效果提升，
+    都可以对着这个基线做对比，从而知道"模型的贡献有多大"。
+    """
+
+    name = "stub"
+
+    def chat(self, messages: list[dict[str, str]]) -> LLMResponse:
+        user = next((m["content"] for m in messages if m["role"] == "user"), "")
+        question = self._extract_question(user)
+        context = self._extract_context(user)
+        if not context.strip():
+            return LLMResponse(text="根据已有资料无法回答该问题。", model=self.name)
+
+        best_sent, best_idx, best_score = "", 0, -1.0
+        q_chars = set(question)
+        for i, block in enumerate(re.split(r"\n(?=\[\d+\])", context)):
+            for sent in re.split(r"(?<=[。！？\n])", block):
+                sent = sent.strip()
+                if not sent:
+                    continue
+                overlap = len(q_chars & set(sent)) / (len(q_chars) or 1)
+                if overlap > best_score:
+                    best_sent, best_idx, best_score = sent, i + 1, overlap
+
+        if best_score <= 0:
+            return LLMResponse(text="根据已有资料无法回答该问题。", model=self.name)
+        return LLMResponse(text=f"{best_sent.rstrip('。')}。[{best_idx}]", model=self.name)
+
+    @staticmethod
+    def _extract_question(user: str) -> str:
+        m = re.search(r"问题[:：]\s*(.+)$", user, re.S)
+        return (m.group(1) if m else user).strip()
+
+    @staticmethod
+    def _extract_context(user: str) -> str:
+        m = re.search(r"\[1\].*?(?=\n\n问题[:：]|$)", user, re.S)
+        return m.group(0) if m else ""
+
+
+class OpenAICompatLLM:
+    """OpenAI 兼容协议的客户端，带重试。"""
+
+    name = "openai"
+
+    def __init__(self, cfg: Settings = default_settings) -> None:
+        try:
+            from openai import OpenAI
+        except ImportError as exc:  # pragma: no cover
+            raise RuntimeError("使用真实 LLM 需要：pip install openai") from exc
+        self.cfg = cfg
+        self._client = OpenAI(
+            api_key=cfg.api_key or "EMPTY",
+            base_url=cfg.llm_base_url or None,
+            max_retries=2,
+        )
+
+    def chat(self, messages: list[dict[str, str]]) -> LLMResponse:
+        resp = self._client.chat.completions.create(
+            model=self.cfg.llm_model,
+            messages=messages,  # type: ignore[arg-type]
+            temperature=self.cfg.llm_temperature,
+            max_tokens=self.cfg.llm_max_tokens,
+        )
+        usage = resp.usage
+        return LLMResponse(
+            text=resp.choices[0].message.content or "",
+            prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            model=self.cfg.llm_model,
+        )
+
+    def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        """结构化输出（Agent 工具调用 / 评测打分用）。"""
+        resp = self.chat(messages)  # type: ignore[arg-type]
+        m = re.search(r"\{.*\}", resp.text, re.S)
+        if not m:
+            raise ValueError(f"模型未返回 JSON：{resp.text[:200]}")
+        return json.loads(m.group(0))
+
+
+def build_llm(cfg: Settings = default_settings) -> Any:
+    if cfg.llm == "stub":
+        return StubLLM()
+    if cfg.llm == "openai":
+        return OpenAICompatLLM(cfg)
+    raise ValueError(f"未知 LLM 后端：{cfg.llm}（可选 stub | openai）")

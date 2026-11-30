@@ -1,0 +1,28 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# ---- 数据与产物 ----
+data/index/
+data/cache/
+data/eval/runs/*.json
+!data/eval/runs/.gitkeep
+*.log
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- 微调产物（体量大，不入库）----
+models/
+checkpoints/
+*.safetensors
+*.bin
