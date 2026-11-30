@@ -81,10 +81,14 @@ def main() -> int:
         chunker=settings.chunker, size=settings.chunk_size, overlap=settings.chunk_overlap,
         fusion=settings.fusion, embedder=settings.embedder, llm=settings.llm,
     )
+    # max_scores 必须透传：拒答门限用的是原始分数，
+    # evaluate 内部先调 retrieve_fn 再调 answer_fn，所以此刻 last_max_scores 是本次检索的。
     report = evaluate(
         items,
         retriever.retrieve,
-        (lambda q, hits: answerer.generate(q, hits)) if answerer else None,
+        (lambda q, hits: answerer.generate(q, hits, max_scores=retriever.last_max_scores))
+        if answerer
+        else None,
         config=cfg,
         k=args.k,
     )

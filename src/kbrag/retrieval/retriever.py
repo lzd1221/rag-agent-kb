@@ -29,6 +29,8 @@ class HybridRetriever:
         self.cfg = cfg
         self.reranker = reranker
         self.last_retrieval_debug: dict = {}
+        # 原始分数（未经融合），用于拒答判断：融合后的 RRF 分数没有绝对可比性
+        self.last_max_scores: tuple[float, float] = (0.0, 0.0)
 
     @classmethod
     def build(cls, chunks: list[Chunk], cfg: Settings = default_settings) -> "HybridRetriever":
@@ -52,6 +54,10 @@ class HybridRetriever:
         top_k = top_k or self.cfg.top_k_final
         dense = self.vindex.search(query, self.cfg.top_k_dense)
         sparse = self.bm25.search(query, self.cfg.top_k_bm25)
+        self.last_max_scores = (
+            dense[0].score if dense else 0.0,
+            sparse[0].score if sparse else 0.0,
+        )
 
         if self.cfg.fusion == "rrf":
             fused = rrf_fuse([dense, sparse], k=self.cfg.rrf_k)
@@ -72,8 +78,19 @@ class HybridRetriever:
             "n_fused": len(fused),
             "fusion": self.cfg.fusion,
             "rerank": self.reranker is not None,
+            "max_dense": round(self.last_max_scores[0], 4),
+            "max_bm25": round(self.last_max_scores[1], 3),
         }
         return fused[:top_k]
+
+    def is_low_relevance(self) -> bool:
+        """两路原始分数都低于阈值 → 判定语料里没有相关内容。
+
+        只看单路会误判：口语化提问时 BM25 可能很低，但 dense 仍能命中；
+        反之术语类提问 dense 低、BM25 高。所以用"或"放行、"与"拒答。
+        """
+        d1, b1 = self.last_max_scores
+        return d1 < self.cfg.min_dense_score and b1 < self.cfg.min_bm25_score
 
 
 def expand_query(query: str) -> str:

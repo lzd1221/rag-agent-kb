@@ -128,6 +128,9 @@ python scripts/run_eval.py --full
 # 6. API 服务
 pip install fastapi uvicorn
 python -m uvicorn kbrag.api:app --app-dir src --port 8000
+
+# 7. 拒答边界演示（语料内 / 口语化 / 语料外 五类问题对比）
+python scripts/demo_bounds.py
 ```
 
 ### 接入真实模型
@@ -158,7 +161,16 @@ python scripts/build_index.py && python scripts/run_eval.py --full
 | prefix-200-weighted | 1.000 | 0.962 | 0.200 |
 | prefix-400-rrf | 1.000 | 0.962 | 0.200 |
 
-生成层（stub）：`refusal_ok=0.800`、`citation_acc=0.600`、`keyword_cov=0.673`。
+生成层（stub）：`refusal_ok=0.867`、`citation_acc=0.800`、`keyword_cov=0.673`。
+
+**已知失败案例**（2/15，且是难在"检索相关但答案不在语料里"）：
+
+| 题 | 问题 | 为什么难 |
+|---|---|---|
+| q10 | "BM25 的 b 参数取 1 代表什么" | 语料只写了 `b 取 0` 的含义，没写 `b 取 1`。检索到的是高度相关片段，但答案确实不存在 |
+| q11 | "向量数据库的 HNSW 索引参数怎么调" | 字面命中"索引/参数"，分数过了门限，但语料里没有 HNSW |
+
+这类失败**相关性门限救不了**，需要在生成后做事实验证（claim 级校验），是本项目下一阶段的重点。
 
 **如何读这张表**（这个结论比数字本身更重要）：
 

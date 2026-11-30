@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..config import Settings, settings as default_settings
+from ..textutil import index_tokens
 
 
 @dataclass
@@ -46,16 +47,27 @@ class StubLLM:
         if not context.strip():
             return LLMResponse(text="根据已有资料无法回答该问题。", model=self.name)
 
+        # 用与 BM25 相同的分词（含中文二元组）给句子打分，而不是粗糙的字符集合重合。
+        # 字符级重合会把"是/的/么"这类虚词算作命中，导致挑错句子。
+        q_tokens = set(index_tokens(question))
         best_sent, best_idx, best_score = "", 0, -1.0
-        q_chars = set(question)
-        for i, block in enumerate(re.split(r"\n(?=\[\d+\])", context)):
+        # 按名次加权：同样得分下优先采用排序更靠前的片段。
+        # 不加权会出现"top1 明明命中了，却从 top3 里挑句子"的错误——抽取式基线必须尊重排序。
+        for i, block in enumerate(re.split(r"\n(?=\[\d+\])", context), start=1):
+            rank_weight = 1.0 / (1.0 + 0.5 * (i - 1))
             for sent in re.split(r"(?<=[。！？\n])", block):
                 sent = sent.strip()
                 if not sent:
                     continue
-                overlap = len(q_chars & set(sent)) / (len(q_chars) or 1)
-                if overlap > best_score:
-                    best_sent, best_idx, best_score = sent, i + 1, overlap
+                s_tokens = set(index_tokens(sent))
+                hit = q_tokens & s_tokens
+                if not hit:
+                    continue
+                # 二元组信息量更高，给它更大权重
+                weight = sum(2.0 if len(t) > 1 else 1.0 for t in hit)
+                score = weight * rank_weight
+                if score > best_score:
+                    best_sent, best_idx, best_score = sent, i, score
 
         if best_score <= 0:
             return LLMResponse(text="根据已有资料无法回答该问题。", model=self.name)

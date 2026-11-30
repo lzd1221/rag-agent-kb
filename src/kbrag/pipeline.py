@@ -29,7 +29,7 @@ class Pipeline:
 
     def ask(self, question: str, top_k: int | None = None) -> Answer:
         hits = self.retriever.retrieve(question, top_k=top_k)
-        return self.answerer.generate(question, hits)
+        return self.answerer.generate(question, hits, max_scores=self.retriever.last_max_scores)
 
 
 __all__ = ["Pipeline"]

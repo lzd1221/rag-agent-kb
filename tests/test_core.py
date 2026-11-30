@@ -69,6 +69,32 @@ def test_prefix_chunker_char_offsets_point_into_source(doc: Document) -> None:
         assert c.text.strip()[:10] in seg or c.text[:10] in seg
 
 
+def test_prefix_chunker_heading_attribution_is_correct(doc: Document) -> None:
+    """回归测试：曾出现"每段被贴上下一节标题"的 off-by-one 归属错误。
+
+    BM25/k1 的内容在「2.1 稀疏检索」下，若标题归属错位，就会被标成「2.2 稠密检索」，
+    进而导致检索到正确文本却显示错误出处、答案取到错误片段。
+    """
+    chunks = chunk_doc(doc, "prefix", size=200, overlap=0)
+    k1_chunks = [c for c in chunks if "k1 参数控制词频饱和速度" in c.text]
+    assert k1_chunks, "应存在包含 k1 描述的切片"
+    for c in k1_chunks:
+        assert "2.1 稀疏检索" in " ".join(c.heading_path), f"标题归属错误：{c.heading_path}"
+
+    dense_chunks = [c for c in chunks if "语义相似但字面不重合" in c.text]
+    assert dense_chunks
+    for c in dense_chunks:
+        assert "2.2 稠密检索" in " ".join(c.heading_path), f"标题归属错误：{c.heading_path}"
+
+
+def test_prefix_chunker_has_no_heading_only_junk_chunk(doc: Document) -> None:
+    """H1 那一行不应单独变成一个只含文档标题的垃圾切片。"""
+    chunks = chunk_doc(doc, "prefix", size=200, overlap=0)
+    for c in chunks:
+        assert c.text.strip() != doc.title.strip()
+        assert len(c.text.strip()) > 3
+
+
 def test_fixed_chunker_covers_text(doc: Document) -> None:
     chunks = chunk_doc(doc, "fixed", size=100, overlap=20)
     joined = "".join(c.text for c in chunks)
@@ -188,6 +214,47 @@ def test_refusal_when_no_hits() -> None:
     ans = Answerer(llm=StubLLM()).generate("?", [])
     assert ans.refused
     assert refusal_ok(item, ans) == 1.0
+
+
+def test_answer_quoting_refusal_phrase_is_not_marked_refused(doc: Document) -> None:
+    """回归测试：正确答案里含"无法回答"字样时，不得被判成拒答。
+
+    有用问题可能是"系统查不到资料时该怎么回答"，标准答案本身就引用了这句话。
+    早期实现用 `"无法回答" in text` 判断拒答，会把这类正确答案误判。
+    """
+    hits = _retriever(doc).retrieve("检索结果为空时应该怎么回答", top_k=3)
+    ans = Answerer(llm=StubLLM()).generate(
+        "检索结果为空时应该怎么回答", hits, max_scores=(0.5, 50.0)
+    )
+    assert ans.citations, "应给出引用"
+    assert not ans.refused, f"被误判为拒答：{ans.text[:60]}"
+
+
+def test_relevance_gate_refuses_out_of_corpus(doc: Document) -> None:
+    """回归测试：语料外问题必须拒答，不能硬答。
+
+    注意判据用的是**原始分数**而非融合分数——RRF 只看名次，
+    语料内和语料外的 RRF top1 分数几乎一样（都约 0.032），无法区分。
+    """
+    hits = _retriever(doc).retrieve("BM25 的 k1 参数")
+    answerer = Answerer(llm=StubLLM())
+
+    # 模拟语料外：两路原始分都极低
+    out = answerer.generate("今天上海天气怎么样", hits, max_scores=(0.05, 2.0))
+    assert out.refused and "无法回答" in out.text
+
+    # 语料内：至少一路分数够高，应放行
+    ok = answerer.generate("BM25 的 k1 参数", hits, max_scores=(0.30, 25.0))
+    assert not ok.refused
+
+
+def test_retriever_exposes_raw_max_scores(doc: Document) -> None:
+    """拒答门限依赖原始分数，检索器必须把它们暴露出来。"""
+    retriever = _retriever(doc)
+    retriever.retrieve("BM25 的 k1 参数")
+    d1, b1 = retriever.last_max_scores
+    assert d1 > 0 and b1 > 0
+    assert set(retriever.last_retrieval_debug) >= {"max_dense", "max_bm25"}
 
 
 # ---------------------------------------------------------------- Agent

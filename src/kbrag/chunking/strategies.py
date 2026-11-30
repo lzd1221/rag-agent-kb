@@ -143,14 +143,18 @@ def chunk_prefix(doc: Document, size: int = 320, overlap: int = 60) -> list[Chun
         if h is None:
             continue
         level, title = h
-        # 文档第一个标题通常是文档标题本身（与 doc.title 重复），跳过它以免路径出现两层同名
+        # 文档第一个标题通常是文档标题本身（与 doc.title 重复），跳过它以免路径出现两层同名；
+        # 同时把起点推到该行之后，否则 H1 那一行会单独变成一个只含标题的垃圾块
         if not stack and title.strip() == doc.title.strip():
+            current_start = i + 1
             continue
+        # 关键顺序：先用"当前（旧的）标题路径"收尾上一段，再更新路径。
+        # 反过来写会把上一段的内容错标成下一个标题——典型的 off-by-one 归属错误。
+        sections.append((current_path, current_start, i))
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, title))
         current_path = [doc.title] + [t for _, t in stack]
-        sections.append((current_path, current_start, i))
         current_start = i + 1
     sections.append((current_path, current_start, len(lines)))
 

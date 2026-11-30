@@ -61,6 +61,13 @@ class Settings:
         default_factory=lambda: _env("KB_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
     )
 
+    # ---- 拒答门限 ----
+    # 注意：判据必须用**原始分数**，不能用融合后的 RRF 分数。
+    # 因为 RRF 只看名次，语料内和语料外问题的 RRF top1 都是 ~0.032，完全不可分。
+    # 两路都低于阈值才拒答：只要有一路给出强证据就放行，避免单路失效导致误拒。
+    min_dense_score: float = field(default_factory=lambda: _env_float("KB_MIN_DENSE", 0.13))
+    min_bm25_score: float = field(default_factory=lambda: _env_float("KB_MIN_BM25", 13.0))
+
     # ---- 生成 ----
     llm: str = field(default_factory=lambda: _env("KB_LLM", "stub"))  # stub | openai
     llm_model: str = field(default_factory=lambda: _env("KB_LLM_MODEL", "deepseek-chat"))
