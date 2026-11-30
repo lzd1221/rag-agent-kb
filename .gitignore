@@ -16,7 +16,12 @@ data/eval/runs/*.json
 *.log
 
 # ---- 编辑器 / 系统 ----
-.vscode/
+# 共享 launch/tasks/settings，方便别人 clone 后直接 F5 运行；其余本地文件忽略
+.vscode/*
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
 .idea/
 .DS_Store
 Thumbs.db

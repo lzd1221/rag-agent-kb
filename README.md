@@ -57,7 +57,57 @@ RAG 项目最容易被问倒的地方不是"能不能跑"，而是三件事：
 
 ---
 
-## 快速开始
+## 在 VSCode 里运行（推荐）
+
+仓库已内置 `.vscode/` 配置，clone 后三步即可。
+
+### 1. 建虚拟环境并装依赖
+
+在 VSCode 集成终端（项目根目录）执行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+> 只想跑核心链路的话可以跳过装依赖——骨架是零依赖的。
+
+### 2. 选解释器
+
+`Ctrl+Shift+P` → **Python: Select Interpreter** → 选 `.venv\Scripts\python.exe`。
+`settings.json` 已把默认解释器指向它，通常打开项目就自动选中。
+
+### 3. 按 F5 选配置
+
+| 配置 | 作用 |
+|---|---|
+| ① 构建索引 | 解析语料 → 切分 → 建索引 |
+| ② 问答（会打印召回详情） | 改 `launch.json` 里的 `args` 换问题 |
+| ③ 评测（消融对比） | 六组切分/融合配置横向对比 |
+| ④ 评测（含生成层） | 额外算引用准确率、拒答准确率 |
+| ⑤ API 服务（热重载） | 起在 `http://127.0.0.1:8000` |
+| ⑥ 单元测试 | 17 个测试 |
+
+也可以 `Ctrl+Shift+B` 或用 **Terminal → Run Task** 跑 `tasks.json` 里的任务，
+其中「⑤ 一键跑通全链路」会按顺序执行 建索引 → 测试 → 评测。
+
+### 调 API 时的一个坑
+
+PowerShell 5.1 的 `Invoke-WebRequest` 不按 UTF-8 解码 JSON，中文会显示成乱码。
+**服务端返回是正确的**，换用 `Invoke-RestMethod` 或浏览器 / curl 即可：
+
+```powershell
+$r = Invoke-RestMethod "http://127.0.0.1:8000/ask" -Method POST `
+     -ContentType "application/json; charset=utf-8" `
+     -Body ([Text.Encoding]::UTF8.GetBytes('{"question":"RRF 为什么不用做归一化"}'))
+$r.answer
+```
+
+API 文档在 `http://127.0.0.1:8000/docs`（FastAPI 自动生成，可直接试调）。
+
+---
+
+## 快速开始（命令行）
 
 ```bash
 # 1. 构建索引（零依赖）

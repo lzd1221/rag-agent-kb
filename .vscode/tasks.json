@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "安装依赖（项目 .venv）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe -m pip install -r requirements-dev.txt",
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "① 构建索引",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe scripts/build_index.py",
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "② 跑评测（消融）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe scripts/run_eval.py --ablation",
+      "problemMatcher": []
+    },
+    {
+      "label": "③ 跑全部单元测试",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe -m pytest -q",
+      "problemMatcher": [],
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "④ 启动 API",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe -m uvicorn kbrag.api:app --app-dir src --port 8000 --reload",
+      "problemMatcher": [],
+      "isBackground": true
+    },
+    {
+      "label": "⑤ 一键跑通全链路",
+      "dependsOrder": "sequence",
+      "dependsOn": ["① 构建索引", "③ 跑全部单元测试", "② 跑评测（消融）"],
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# 开发依赖：跑通骨架 + 测试 + API 服务
+# 安装：.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+# 注意：核心链路的"零依赖"模式不需要任何第三方包，这个文件只是让本地开发更完整。
+
+pytest>=8.0
+fastapi>=0.110
+uvicorn>=0.30
+httpx>=0.27          # FastAPI TestClient 依赖
+openai>=1.40         # 接真实 LLM 时才真正用到
+
+# ---- 需要真实检索效果时再装（体积较大）----
+# sentence-transformers>=3.0   # bge embedding / bge-reranker
+# pypdf>=4.0                   # 解析 PDF 语料
