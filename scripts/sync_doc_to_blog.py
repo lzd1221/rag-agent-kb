@@ -47,6 +47,14 @@ DOCS = [
         weight=3,
         tags=["RAG", "架构", "图解"],
     ),
+    Doc(
+        src="docs/BM25详解.md",
+        slug="05-BM25详解",
+        title="05 · BM25 详解",
+        date="2026-12-02",
+        weight=5,
+        tags=["RAG", "BM25", "检索", "原理"],
+    ),
 ]
 
 # 文档间相对链接 → 博客站内路径
@@ -72,13 +80,17 @@ def front_matter(d: Doc) -> str:
 
 
 def link_code_paths(text: str) -> str:
-    """把表格里的裸路径换成本仓库的 GitHub 链接。"""
+    """把表格里的裸路径换成本仓库的 GitHub 链接。
+
+    注意 `(?<!\\[)`：源文档里已经写成 [`` `path` ``](url) 的链接要跳过，
+    否则会套娃成 [[`path`](url)](url)，渲染成坏链接。
+    """
 
     def repl(m: re.Match[str]) -> str:
         path = m.group(1)
         return f"[`{path}`]({REPO}/{path})"
 
-    return re.sub(r"`((?:src|scripts|tests|data)/[\w\u4e00-\u9fff./-]+)`", repl, text)
+    return re.sub(r"(?<!\[)`((?:src|scripts|tests|data)/[\w\u4e00-\u9fff./-]+)`", repl, text)
 
 
 def rewrite_cross_links(text: str) -> str:
