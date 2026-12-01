@@ -79,7 +79,14 @@ def _split_recursive(text: str, size: int, seps: list[str]) -> list[str]:
     out: list[str] = []
     buf = ""
     for p in parts:
-        piece = p + sep if sep else p
+        # 纯空白/纯标点的碎片（例如按 "。" 切完后剩下的 "\n"）不能再补分隔符，
+        # 否则会产出 "\n。" 这种噪声污染切片正文——真实踩过，见回归测试。
+        if sep:
+            piece = (p + sep) if p.strip() else ""
+        else:
+            piece = p
+        if not piece:
+            continue
         if len(buf) + len(piece) <= size:
             buf += piece
         else:

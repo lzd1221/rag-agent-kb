@@ -95,6 +95,17 @@ def test_prefix_chunker_has_no_heading_only_junk_chunk(doc: Document) -> None:
         assert len(c.text.strip()) > 3
 
 
+def test_recursive_split_has_no_punctuation_noise(doc: Document) -> None:
+    """回归测试：按句号切分时，纯换行碎片不得被补上分隔符。
+
+    踩过的坑：正文按 "。" 切开后剩下一个 "\\n" 碎片，被当成一个 piece
+    补上 "。" 变成 "\\n。"，最终切片正文里出现 "...归一。\\n。" 这种噪声。
+    """
+    for p in chunk_doc(doc, "recursive", size=60, overlap=0):
+        assert "\n。" not in p.text, f"切片含噪声：{p.text[-30:]!r}"
+        assert not p.text.rstrip().endswith("。\n。"), f"切片含噪声：{p.text[-30:]!r}"
+
+
 def test_fixed_chunker_covers_text(doc: Document) -> None:
     chunks = chunk_doc(doc, "fixed", size=100, overlap=20)
     joined = "".join(c.text for c in chunks)
