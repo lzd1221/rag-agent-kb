@@ -220,6 +220,38 @@ def test_recall_and_refusal_metrics(doc: Document) -> None:
     assert citation_accuracy(item, ans) == 1.0
 
 
+def test_stub_question_extraction_excludes_instruction() -> None:
+    """回归测试：抽取问题不能把后面那句指令也吞进去。
+
+    早期用 r"问题[:：]\\s*(.+)$" + re.S，`$` 会一路匹配到文本末尾，
+    把"请依据参考资料作答，并标注引用编号。"也算进问题。
+    结果问题里混进"编号/引用"等词，打分时把含"编号/型号"的错误句子顶了上来。
+    """
+    from kbrag.generation.prompts import build_messages
+
+    msgs = build_messages("BM25 的 k1 参数作用是什么", "[1] 假上下文")
+    user = next(m["content"] for m in msgs if m["role"] == "user")
+    q = StubLLM._extract_question(user)
+    assert q == "BM25 的 k1 参数作用是什么", q
+    assert "请依据" not in q and "引用编号" not in q
+
+
+def test_stub_does_not_answer_with_heading(doc: Document) -> None:
+    """回归测试：标题行不能作为答案候选。
+
+    标题（如「3.2 加权融合」）与问题措辞高度重合，若参与打分，
+    经常被直接当成答案输出——表现为答案只有一句标题、没有正文。
+    """
+    from kbrag.generation.prompts import build_messages, build_context
+
+    question = "加权融合的缺点是什么"
+    hits = _retriever(doc).retrieve(question, top_k=3)
+    ctx, _ = build_context(hits)
+    resp = StubLLM().chat(build_messages(question, ctx))
+    assert " > " not in resp.text, f"答案疑似标题行：{resp.text!r}"
+    assert len(resp.text) > 12, f"答案过短：{resp.text!r}"
+
+
 def test_refusal_when_no_hits() -> None:
     item = EvalItem(qid="q2", question="?", doc="", expects_refusal=True)
     ans = Answerer(llm=StubLLM()).generate("?", [])

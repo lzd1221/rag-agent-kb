@@ -55,7 +55,13 @@ class StubLLM:
         # 不加权会出现"top1 明明命中了，却从 top3 里挑句子"的错误——抽取式基线必须尊重排序。
         for i, block in enumerate(re.split(r"\n(?=\[\d+\])", context), start=1):
             rank_weight = 1.0 / (1.0 + 0.5 * (i - 1))
-            for sent in re.split(r"(?<=[。！？\n])", block):
+            # 去掉 "[n] " 前缀，再丢掉紧随其后的标题行。
+            # 标题行（如「3.2 加权融合」）和问题措辞高度重合，若参与打分
+            # 经常直接把标题当成答案输出——真实踩过，见回归测试。
+            body = re.sub(r"^\[\d+\]\s*", "", block)
+            lines = body.split("\n", 1)
+            body = lines[1] if len(lines) > 1 else body
+            for sent in re.split(r"(?<=[。！？\n])", body):
                 sent = sent.strip()
                 if not sent:
                     continue
@@ -75,13 +81,33 @@ class StubLLM:
 
     @staticmethod
     def _extract_question(user: str) -> str:
-        m = re.search(r"问题[:：]\s*(.+)$", user, re.S)
-        return (m.group(1) if m else user).strip()
+        """只取"问题："这一行。
+
+        踩过的坑：早期用 `r"问题[:：]\\s*(.+)$"` + re.S，`$` 会一路匹配到文本末尾，
+        把后面的"请依据参考资料作答，并标注引用编号。"也吞进来。
+        结果问题 token 里混进了"编号""引用"等词，打分时把含"编号/型号"的错误句子顶了上来。
+        """
+        for line in user.split("\n"):
+            s = line.strip()
+            for prefix in ("问题：", "问题:"):
+                if s.startswith(prefix):
+                    return s[len(prefix) :].strip()
+        return user.strip()
 
     @staticmethod
     def _extract_context(user: str) -> str:
-        m = re.search(r"\[1\].*?(?=\n\n问题[:：]|$)", user, re.S)
-        return m.group(0) if m else ""
+        # 先切掉"问题："之后的部分，再从第一个 [n] 标记开始取。
+        # 注意必须从 [1] 开始：若把"参考资料："这行也算进去，
+        # 按 \n(?=\[\d+\]) 分块时它会自成一个块，导致引用编号整体偏移一位。
+        head = user
+        for marker in ("\n\n问题：", "\n\n问题:"):
+            if marker in head:
+                head = head[: head.index(marker)]
+                break
+        else:
+            return ""
+        m = re.search(r"\[\d+\]", head)
+        return head[m.start() :].strip() if m else ""
 
 
 class OpenAICompatLLM:
