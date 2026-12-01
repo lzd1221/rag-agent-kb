@@ -3,6 +3,8 @@
 > 本文不是教程复述，而是把 RAG 每一层的**设计取舍和失效场景**讲清楚。
 > 所有数字都来自本仓库的实际运行结果，对应代码如下：
 >
+> 只想看图的话 → [架构图（一页纸）](架构图.md)
+>
 > | 主题 | 代码位置 |
 > |---|---|
 > | 解析 | `src/kbrag/ingest.py` |
@@ -52,10 +54,21 @@
 
 ## 1. 索引阶段（离线）
 
+```mermaid
+flowchart LR
+    A["原始文件<br/>PDF / Word / MD"] --> B["解析<br/>编码探测<br/>表格·标题保留"]
+    B --> C["清洗<br/>去噪声·保结构"]
+    C --> D["分块<br/>标题路径 + overlap"]
+    D --> E["Embedding<br/>双塔编码"]
+    D --> F["分词<br/>中文单字 + 二元组"]
+    E --> G[("向量索引<br/>ANN: HNSW / IVF")]
+    F --> H[("倒排索引<br/>BM25")]
+
+    style G fill:#ddf4ff,stroke:#0969da
+    style H fill:#e6ffec,stroke:#1a7f37
 ```
-原始文件 → 解析 → 清洗 → 分块 → Embedding → 向量索引
-                              ↘ BM25 索引
-```
+
+两条索引是**并行**建出来的：左边给语义，右边给字面。少一条，召回就有盲区。
 
 ### 1.1 解析：最容易被低估的一层
 
@@ -125,11 +138,21 @@ current_path = [doc.title] + [t for _, t in stack]   # 再更新
 
 Embedding 模型是一个**双塔（bi-encoder / dual-tower）**结构：
 
+```mermaid
+flowchart LR
+    q["query"] --> ea["Encoder A"]
+    d["doc"] --> eb["Encoder B"]
+    ea --> vq["向量 q"]
+    eb --> vd["向量 d<br/>（可离线预计算）"]
+    vq --> cos["余弦相似度"]
+    vd --> cos
+    cos --> s["相关性分数"]
+
+    style vd fill:#e6ffec,stroke:#1a7f37
+    style cos fill:#ddf4ff,stroke:#0969da
 ```
-query  ──→ [Encoder A] ──→ 向量 q ─┐
-                                   ├→ 余弦相似度
-doc    ──→ [Encoder B] ──→ 向量 d ─┘
-```
+
+图中绿色的「向量 d 可离线预计算」是双塔的全部价值所在。
 
 **关键点：query 和 doc 是各自独立编码的**，互相看不到对方。这带来：
 
@@ -175,13 +198,22 @@ query 通常是短问句，doc 是长段落，两者分布不同。所以：
 
 ## 2. 检索阶段
 
+```mermaid
+flowchart TD
+    Q["用户问题"] --> RW["Query 处理<br/>改写 / 扩展 / HyDE"]
+    RW --> D1["稠密检索<br/>双塔 · 余弦 · top-20"]
+    RW --> S1["稀疏检索<br/>BM25 · top-20"]
+    D1 --> FU["融合<br/>RRF 只看名次"]
+    S1 --> FU
+    FU --> RR["重排<br/>交叉编码器 · top-5"]
+    RR --> OUT["送去生成"]
+
+    style D1 fill:#ddf4ff,stroke:#0969da
+    style S1 fill:#e6ffec,stroke:#1a7f37
+    style OUT fill:#fff1e5,stroke:#bc4c00
 ```
-query ─┬─→ 稀疏检索（BM25）───┐
-       └─→ 稠密检索（向量）────┤
-                              ├─→ 融合 → 重排 → top-k
-                              │
-                        （Query 改写也在这之前）
-```
+
+两路召回是**并行**的，融合在它们之后。这个结构贯穿全节。
 
 ### 2.1 稀疏检索：倒排索引 + BM25
 
@@ -233,10 +265,17 @@ query 编码成向量，与库里所有向量算余弦相似度。向量已 L2 �
 | 精度 | 中 | 高 |
 | 用途 | **第一阶段召回** | **第二阶段重排** |
 
-**为什么必须分两阶段**：交叉编码器精度高但太贵，只能作用在少量候选上；双塔便宜但精度有限，可以扫全库。所以：
+**为什么必须分两阶段**：交叉编码器精度高但太贵，只能作用在少量候选上；双塔便宜但精度有限，可以扫全库。
 
-```
-全库 100 万 → [双塔召回] → 200 条 → [交叉编码器重排] → 5 条 → 喂给模型
+```mermaid
+flowchart LR
+    A["全库<br/>100 万条"] -->|"双塔召回<br/>便宜·扫全量"| B["候选<br/>200 条"]
+    B -->|"交叉编码器重排<br/>昂贵·精算"| C["最终<br/>5 条"]
+    C --> D["喂给 LLM"]
+
+    style A fill:#f6f8fa
+    style B fill:#ddf4ff,stroke:#0969da
+    style C fill:#e6ffec,stroke:#1a7f37
 ```
 
 这个"召回求高上限，重排求高精度"的分工，是 RAG 检索架构的骨架。**说不出这一点，说明只记住了名词。**
@@ -326,6 +365,22 @@ return [hits[n-1].chunk.chunk_id for n in sorted(nums) if 1 <= n <= len(hits)]
 **核心设计**：两路原始分数都低于阈值 → 直接拒答，不调用模型。
 
 理由：模型无法可靠判断"检索结果是否真的相关"——它倾向于硬答。
+
+```mermaid
+flowchart TD
+    A["检索完成<br/>拿到两路原始最高分"] --> B{"两路原始分数<br/>都低于阈值?"}
+    B -->|"是（两路都弱）"| C["直接拒答<br/>不调用 LLM"]
+    B -->|"否（至少一路够强）"| D["组装上下文<br/>调用 LLM"]
+    D --> E{"答案里有<br/>合法引用编号?"}
+    E -->|"有"| F["正常返回"]
+    E -->|"没有"| G["视为不可信<br/>按拒答处理"]
+
+    style C fill:#fff1e5,stroke:#bc4c00
+    style G fill:#fff1e5,stroke:#bc4c00
+    style F fill:#e6ffec,stroke:#1a7f37
+```
+
+注意是 **"或"放行、"与"拒答**：只要有一路给出强证据就放行，避免单路失效（口语化提问 BM25 弱、术语提问 dense 弱）导致误拒。
 
 阈值必须标定。本项目在示例语料上的实测分离度：
 
