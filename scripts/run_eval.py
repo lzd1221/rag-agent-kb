@@ -97,13 +97,28 @@ def main() -> int:
     print(to_markdown([report_row(name, report)]))
     print(f"\n逐题明细：{OUT_DIR / (name + '.json')}")
 
-    bad = [r for r in report.per_item if r.get("recall") == 0]
-    if bad:
-        print(f"\n未召回（Recall@{args.k}=0）的题目 {len(bad)} 道——这些是下一步要攻的 bad case：")
-        for r in bad[:10]:
+    # 失败清单：按层归因，直接指出下一步该攻哪一层
+    failures = []
+    for r in report.per_item:
+        reasons = []
+        if r.get("recall") is not None and r["recall"] < 1.0:
+            reasons.append(f"未召回(recall={r['recall']:.2f})")
+        if r.get("refusal_ok") is not None and r["refusal_ok"] < 1.0:
+            reasons.append("拒答判定错误")
+        if r.get("citation_acc") is not None and r["citation_acc"] < 1.0:
+            reasons.append(f"引用不准({r['citation_acc']:.2f})")
+        if reasons:
+            failures.append((r, reasons))
+
+    if failures:
+        print(f"\n未达标 {len(failures)} 题：")
+        for r, reasons in failures:
             print(f"  - [{r['category']}] {r['question']}")
+            print(f"      {' / '.join(reasons)}")
+            if r.get("answer"):
+                print(f"      实际答案：{r['answer'][:70]}")
     else:
-        # 区分度分析：若所有题都排第一，说明评测太难不够、需要加大难度
+        # 区分度分析：若所有题都排第一，说明评测集太容易、需要加难
         ranks = [1.0 / r["mrr"] for r in report.per_item if r.get("mrr")]
         n_first = sum(1 for x in ranks if x == 1.0)
         print(f"\n{len(ranks)} 道有答案题中 {n_first} 道第一次命中即第 1 名。"

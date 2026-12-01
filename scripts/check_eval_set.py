@@ -79,10 +79,17 @@ def main() -> int:
         cats[it.get("category") or "未分类"] += 1
 
         expects_refusal = bool(it.get("expects_refusal"))
+        is_negation = "否定" in (it.get("category") or "") or "否定" in (it.get("tags") or [])
         if expects_refusal:
             n_refusal += 1
             if it.get("gold_snippets"):
                 warnings.append(f"{tag}: 无答案题不应有 gold_snippets")
+            if is_negation:
+                warnings.append(
+                    f"{tag}: 错误前提题（否定）被标成 expects_refusal。"
+                    "正确行为通常是『纠正前提并给出来源』，不是拒答——"
+                    "应改为有答案题并填 gold_snippets + keywords"
+                )
             continue
 
         snippets = it.get("gold_snippets") or []
@@ -112,8 +119,9 @@ def main() -> int:
                 warnings.append(f"{tag}: 关键词 '{kw}' 在整份语料中都找不到，模型无法产出")
 
         # 难度启发式：问题用词有多大比例直接复用了原文
+        # 否定题除外：构造错误前提必须复述原文措辞，重合度高是正常的
         q_bi = bigrams(it["question"])
-        if q_bi:
+        if q_bi and not is_negation:
             gold_bi = bigrams("".join(snippets))
             ratio = len(q_bi & gold_bi) / len(q_bi)
             if ratio >= TOO_EASY_RATIO:
