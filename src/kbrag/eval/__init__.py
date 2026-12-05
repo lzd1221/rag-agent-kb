@@ -11,7 +11,7 @@ from .harness import (
     recall_at_k,
     refusal_ok,
 )
-from .report import COLS, load_all, report_row, save_run, to_markdown
+from .report import load_all, metric_keys, report_row, save_run, to_markdown
 
 __all__ = [
     "EvalItem",
@@ -25,7 +25,7 @@ __all__ = [
     "precision_at_k",
     "recall_at_k",
     "refusal_ok",
-    "COLS",
+    "metric_keys",
     "load_all",
     "report_row",
     "save_run",

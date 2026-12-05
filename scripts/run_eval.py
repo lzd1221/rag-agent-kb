@@ -92,7 +92,8 @@ def main() -> int:
         config=cfg,
         k=args.k,
     )
-    name = f"run-{settings.chunker}-{settings.fusion}-{settings.embedder}-{'gen' if args.full else 'ret'}"
+    # 文件名必须带 k，否则不同 k 的实验会互相覆盖
+    name = f"run-{settings.chunker}-{settings.fusion}-{settings.embedder}-{args.k}-{'gen' if args.full else 'ret'}"
     save_run(OUT_DIR, name, report)
     print(to_markdown([report_row(name, report)]))
     print(f"\n逐题明细：{OUT_DIR / (name + '.json')}")
